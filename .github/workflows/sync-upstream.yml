@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: Sync Upstream
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Pull Zagitta/gpu-unlock main into main
+    if: github.event.repository.fork
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          # Optional PAT with `repo` + `workflow` scopes in case upstream updates
+          # .github/workflows/*; falls back to the built-in GITHUB_TOKEN.
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+
+      - name: Fetch and merge upstream/main
+        run: |
+          git remote add upstream https://github.com/Zagitta/gpu-unlock.git
+          git fetch upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "main is already up to date with upstream/main ($(git rev-parse --short upstream/main))."
+            exit 0
+          fi
+          echo "Incoming commits from upstream/main:"
+          git log --oneline HEAD..upstream/main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-edit upstream/main -m "chore: sync main with Zagitta/gpu-unlock"
+          git push origin HEAD:main

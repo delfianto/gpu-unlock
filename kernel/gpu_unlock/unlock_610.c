@@ -23,6 +23,7 @@
 #include "diagnostic.h"
 #include "falcon.h"
 #include "gfw_eval.h"
+#include "ovr_610.h"
 #include "prep_610.h"
 #include "recipes.h"
 #include "registers.h"
@@ -1568,6 +1569,8 @@ static int unlock_transaction_reset(struct unlock_transaction_work *work)
 	dev_info(&work->pdev->dev,
 		 "gpu_unlock: stage=flr post_wpr2=%#x:%#x ss0=%#x ss1=%#x plm=%#x cmd=%#x devsta=%#x chip=%#x\n",
 		 lo, hi, ss0, ss1, plm, command, pending, chip);
+	if (gu_ovr_is_ada(work->card->chip))
+		gu_ovr_log_tpc_scan(work->pdev, work->card->chip, work->bar);
 	return 0;
 }
 

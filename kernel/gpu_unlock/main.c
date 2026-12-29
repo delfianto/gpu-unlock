@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <linux/async.h>
+#include <linux/device.h>
 #include <linux/init.h>
 #include <linux/list.h>
 #include <linux/module.h>
@@ -8,6 +9,7 @@
 #include <linux/string.h>
 #include <linux/suspend.h>
 
+#include "ovr_610.h"
 #include "unlock_610.h"
 #include "recipes.h"
 
@@ -19,11 +21,32 @@ static bool resume = true;
 module_param(resume, bool, 0644);
 MODULE_PARM_DESC(resume, "Unlock the cards again after resume from suspend, which powers them off (default: on)");
 
+static bool sm_unlock = true;
+module_param(sm_unlock, bool, 0644);
+MODULE_PARM_DESC(sm_unlock, "Enable Ada (RTX 40-series) unmarked RECONF TPC/SM unlock via 3-phase GPC_OVR race (default: on)");
+
+static unsigned int ovr_drop_ms = 335;
+module_param(ovr_drop_ms, uint, 0644);
+MODULE_PARM_DESC(ovr_drop_ms, "Delay in ms after T_gsp before Phase 2 GPC_OVR drop for SEC2 AHESASC (default: 335)");
+
+static unsigned int ovr_restore_ms = 1;
+module_param(ovr_restore_ms, uint, 0644);
+MODULE_PARM_DESC(ovr_restore_ms, "Delay in ms after WPR1 lock before Phase 3 GPC_OVR restore for OBJGR (default: 1)");
+
+static unsigned int ovr_timeout_ms = 15000;
+module_param(ovr_timeout_ms, uint, 0644);
+MODULE_PARM_DESC(ovr_timeout_ms, "Timeout in ms waiting for GSP-RM WPR sync markers during nvidia bind (default: 15000)");
+
+static unsigned int ovr_gpc_mask = 0xfff;
+module_param(ovr_gpc_mask, uint, 0644);
+MODULE_PARM_DESC(ovr_gpc_mask, "Bitmask of GPCs eligible for Ada GPC_OVR SM unlock (default: 0xfff)");
+
 /* A target card. Those unlocked at boot stay listed, with a reference, to be
  * unlocked again after each resume. */
 struct card {
 	struct list_head node;
 	struct gu_device device;
+	struct gu_ovr ovr;
 	bool unlocked;
 	bool prepared;
 };
@@ -31,6 +54,17 @@ struct card {
 static LIST_HEAD(cards);
 static ASYNC_DOMAIN_EXCLUSIVE(unlock_domain);
 static struct gpu_unlock_610_shared shared;
+static bool pci_notifier_registered;
+
+static struct gu_ovr_cfg current_ovr_cfg(void)
+{
+	return (struct gu_ovr_cfg) {
+		.drop_ms = ovr_drop_ms,
+		.restore_ms = ovr_restore_ms,
+		.timeout_ms = ovr_timeout_ms,
+		.gpc_mask = ovr_gpc_mask,
+	};
+}
 
 /* The next supported NVIDIA card after from, like pci_get_device(). */
 static struct pci_dev *next_supported(struct pci_dev *from, const struct gu_card **recipe)
@@ -80,8 +114,14 @@ static void unlock_again(void *data, async_cookie_t cookie)
 		pci_info(pdev, "gpu_unlock: still unlocked after resume\n");
 	else if (ret)
 		pci_err(pdev, "gpu_unlock: unlock after resume failed (%d)\n", ret);
-	else
+	else {
 		pci_info(pdev, "gpu_unlock: unlocked again after resume\n");
+		if (sm_unlock && gu_ovr_is_ada(card->device.recipe->chip)) {
+			struct gu_ovr_cfg cfg = current_ovr_cfg();
+
+			gu_ovr_arm_and_start(&card->ovr, &cfg);
+		}
+	}
 }
 
 /* Prepare all selected firmware families, then run the ready cards concurrently. */
@@ -107,10 +147,45 @@ static void unlock_cards(async_func_t unlock)
 
 static void drop_card(struct card *card)
 {
+	gu_ovr_stop(&card->ovr);
 	list_del(&card->node);
 	pci_dev_put(card->device.pdev);
 	kfree(card);
 }
+
+static int gpu_unlock_pci_notify(struct notifier_block *nb, unsigned long action, void *data)
+{
+	struct device *dev = data;
+	struct card *card;
+
+	if (!sm_unlock)
+		return NOTIFY_DONE;
+
+	list_for_each_entry(card, &cards, node) {
+		if (&card->device.pdev->dev != dev ||
+		    !gu_ovr_is_ada(card->device.recipe->chip))
+			continue;
+		switch (action) {
+		case BUS_NOTIFY_BIND_DRIVER:
+			if (dev->driver && !strcmp(dev->driver->name, "nvidia")) {
+				struct gu_ovr_cfg cfg = current_ovr_cfg();
+
+				gu_ovr_arm_and_start(&card->ovr, &cfg);
+			}
+			break;
+		case BUS_NOTIFY_DRIVER_NOT_BOUND:
+		case BUS_NOTIFY_UNBIND_DRIVER:
+			gu_ovr_stop(&card->ovr);
+			break;
+		}
+		break;
+	}
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block pci_nb = {
+	.notifier_call = gpu_unlock_pci_notify,
+};
 
 /* nvidia resumes its cards from its own notifier, at the default priority 0,
  * once this returns: every card must be finished by then. */
@@ -185,6 +260,7 @@ static int __init gpu_unlock_init(void)
 		}
 		card->device.pdev = pci_dev_get(pdev);
 		card->device.recipe = recipe;
+		gu_ovr_init(&card->ovr, card->device.pdev, recipe->chip);
 		list_add_tail(&card->node, &cards);
 	}
 	if (!all && enumerated)
@@ -194,8 +270,16 @@ static int __init gpu_unlock_init(void)
 	list_for_each_entry_safe(card, next, &cards, node)
 		if (!card->unlocked)
 			drop_card(card);
-	if (!list_empty(&cards))
+	if (!list_empty(&cards)) {
 		register_pm_notifier(&pm_nb);
+		list_for_each_entry(card, &cards, node) {
+			if (gu_ovr_is_ada(card->device.recipe->chip)) {
+				if (!bus_register_notifier(&pci_bus_type, &pci_nb))
+					pci_notifier_registered = true;
+				break;
+			}
+		}
+	}
 	return 0;
 }
 
@@ -203,6 +287,8 @@ static void __exit gpu_unlock_exit(void)
 {
 	struct card *card, *next;
 
+	if (pci_notifier_registered)
+		bus_unregister_notifier(&pci_bus_type, &pci_nb);
 	if (!list_empty(&cards))
 		unregister_pm_notifier(&pm_nb);
 	list_for_each_entry_safe(card, next, &cards, node)

@@ -186,14 +186,17 @@ static const struct gu_reg_write tu102_selectors[] = {
 	{ GU_TU102_FEAT_SS1_OFFSET, GU_SS1_UNLOCK },
 };
 
-/* Same per-entry image as GA10x. These are the stores, in order. The FBPA
- * store is attempted by the signed chain but hardware leaves the field at its
- * pre-existing value, so it is optional for the readback gate. */
+/* Same per-entry image as GA10x, plus RECONFIG_PLM for Ada GPC_OVR SM unlock.
+ * These are the stores, in order. The FBPA store is attempted by the signed
+ * chain but hardware leaves the field at its pre-existing value, so it is
+ * optional for the readback gate. RECONFIG_PLM fits in slot 5 of the single
+ * six-write ad102_v67 launch and stays open across PCIe FLR. */
 static const struct gu_reg_write ad102_plm[] = {
 	{ GU_WPR_CFG_PLM_OFFSET,	0xfffff0ff },
 	{ GU_FBPA_PLM_OFFSET,		0xffffffff, 0xffffff0f, true },
 	{ GU_WPR_PLM_OFFSET, 		0xffffffff },
 	{ GU_FEAT_PLM_OFFSET, 		0xffffffff },
+	{ GU_RECONFIG_PLM_OFFSET,	0xffffffff, 0, true },
 };
 
 /* Only the masks needed by the GA10x compute recipe. */

@@ -64,11 +64,21 @@
 #define GU_GFW_FB_SIZE_OFFSET         0x001183a4u
 #define GU_VGA_WORKSPACE_BASE_OFFSET  0x00625f04u
 #define GU_MMU_LOCK_CFG_PLM_OFFSET    0x001fa7c8u
+#define GU_WPR_ALLOW_READ_OFFSET      0x001fa814u
+#define GU_WPR_ALLOW_WRITE_OFFSET     0x001fa818u
+#define GU_WPR1_ADDR_LO_OFFSET        0x001fa81cu
 #define GU_MMU_LOCK_ADDR_LO_OFFSET    0x001fa82cu
 #define GU_MMU_LOCK_ADDR_HI_OFFSET    0x001fa830u
 #define GU_WPR2_ADDR_LO_OFFSET        0x001fa824u
 #define GU_WPR2_ADDR_HI_OFFSET        0x001fa828u
 #define GU_WPR2_ALIGN                 0x00020000u
+#define GU_OVR_SYNC_TGSP_VALUE        0x08000800u
+#define GU_OVR_SYNC_LOCK_MASK         0x00000080u
+
+#define GU_FUSE_CTRL_OPT_TPC_GPC(g)   (0x00820838u + (g) * 4u)
+#define GU_FUSE_GPC_SM_OVR(g)         (0x00820a40u + (g) * 4u)
+#define GU_FUSE_STATUS_OPT_GPC_OFFSET 0x00820c1cu
+#define GU_FUSE_STATUS_OPT_TPC_GPC(g) (0x00820c38u + (g) * 4u)
 
 #define GU_WPR_CFG_PLM_OFFSET         0x001fa7ccu
 #define GU_FBPA_PLM_OFFSET            0x009a0148u

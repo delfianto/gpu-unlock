@@ -44,6 +44,7 @@ struct unlock_dma {
 };
 
 struct unlock_transaction_work {
+	struct gu_device *device;
 	struct pci_dev *pdev;
 	bool resume;	/* bound to nvidia, which suspended it before sleep */
 	void __iomem *bar;
@@ -967,6 +968,11 @@ static int unlock_transaction_gfw(struct unlock_transaction_work *work)
 				dev_err(&work->pdev->dev, "card already initialised since power on (WPR2 enabled); power off first\n");
 				return GU_RESULT(-EBUSY);
 			}
+			if (work->device && !work->device->stock_ss_valid) {
+				work->device->stock_ss0 = ss0;
+				work->device->stock_ss1 = ss1;
+				work->device->stock_ss_valid = true;
+			}
 			return 0;
 		}
 		if (assessed != -EAGAIN)
@@ -1011,7 +1017,7 @@ static int unlock_transaction_suspended(struct unlock_transaction_work *work)
 		return -EBUSY;
 	}
 	/* Sleep that kept the card powered (suspend to idle, an aborted suspend). */
-	if (ss0 == GU_SS0_UNLOCK && ss1 == GU_SS1_UNLOCK)
+	if (!work->device->skip_ss && ss0 == GU_SS0_UNLOCK && ss1 == GU_SS1_UNLOCK)
 		return -EALREADY;
 	return unlock_transaction_gfw(work);
 }
@@ -1475,7 +1481,7 @@ static int unlock_transaction_reset(struct unlock_transaction_work *work)
 		return GU_RESULT(-ENODEV);
 	dev_dbg(&work->pdev->dev, "pre-FLR selectors: ss0=%#x expected=%#x ss1=%#x expected=%#x\n",
 		ss0, GU_SS0_UNLOCK, ss1, GU_SS1_UNLOCK);
-	if (ss0 != GU_SS0_UNLOCK || ss1 != GU_SS1_UNLOCK)
+	if (!work->device->skip_ss && (ss0 != GU_SS0_UNLOCK || ss1 != GU_SS1_UNLOCK))
 		return GU_RESULT(-EIO);
 	pci_clear_master(work->pdev);
 	work->master = false;
@@ -1564,7 +1570,7 @@ static int unlock_transaction_reset(struct unlock_transaction_work *work)
 		return GU_RESULT(-EBUSY);
 	}
 	work->state = GU_QUIESCED;
-	if (ss0 != GU_SS0_UNLOCK || ss1 != GU_SS1_UNLOCK)
+	if (!work->device->skip_ss && (ss0 != GU_SS0_UNLOCK || ss1 != GU_SS1_UNLOCK))
 		return GU_RESULT(-EIO);
 	dev_info(&work->pdev->dev,
 		 "gpu_unlock: stage=flr post_wpr2=%#x:%#x ss0=%#x ss1=%#x plm=%#x cmd=%#x devsta=%#x chip=%#x\n",
@@ -1574,7 +1580,7 @@ static int unlock_transaction_reset(struct unlock_transaction_work *work)
 	return 0;
 }
 
-int gpu_unlock_610_unlock(const struct gu_device *device, const struct gpu_unlock_610_shared *shared,
+int gpu_unlock_610_unlock(struct gu_device *device, const struct gpu_unlock_610_shared *shared,
 			  bool resume)
 {
 	struct pci_dev *pdev = device->pdev;
@@ -1588,6 +1594,7 @@ int gpu_unlock_610_unlock(const struct gu_device *device, const struct gpu_unloc
 	work = kzalloc(sizeof(*work), GFP_KERNEL);
 	if (!work)
 		return -ENOMEM;
+	work->device = device;
 	work->pdev = pci_dev_get(pdev);
 	work->card = device->recipe;
 	assets = gpu_unlock_610_bundle_find(shared, work->card->family->fw);
@@ -1643,7 +1650,7 @@ int gpu_unlock_610_unlock(const struct gu_device *device, const struct gpu_unloc
 		ret = run_privileged_writes(work, &work->card->family->privileged);
 	if (!ret)
 		ret = restore_stock_signature(work);
-	if (!ret)
+	if (!ret && !device->skip_ss)
 		ret = run_host_writes(work, &work->card->family->host);
 	if (!ret)
 		ret = unlock_transaction_reset(work);

@@ -2,6 +2,8 @@
 #ifndef GPU_UNLOCK_DEVICE_H
 #define GPU_UNLOCK_DEVICE_H
 
+#include <linux/types.h>
+
 struct pci_dev;
 struct gu_card;
 
@@ -11,6 +13,10 @@ struct gu_card;
 struct gu_device {
 	struct pci_dev *pdev;
 	const struct gu_card *recipe;
+	u32 stock_ss0;
+	u32 stock_ss1;
+	bool stock_ss_valid;
+	bool skip_ss;
 };
 
 #endif

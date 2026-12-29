@@ -2,14 +2,17 @@
 #include <linux/async.h>
 #include <linux/device.h>
 #include <linux/init.h>
+#include <linux/io.h>
 #include <linux/list.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/pci.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/suspend.h>
 
 #include "ovr_610.h"
+#include "registers.h"
 #include "unlock_610.h"
 #include "recipes.h"
 
@@ -21,6 +24,7 @@ static bool resume = true;
 module_param(resume, bool, 0644);
 MODULE_PARM_DESC(resume, "Unlock the cards again after resume from suspend, which powers them off (default: on)");
 
+static bool ss_unlock = true;
 static bool sm_unlock = true;
 module_param(sm_unlock, bool, 0644);
 MODULE_PARM_DESC(sm_unlock, "Enable Ada (RTX 40-series) unmarked RECONF TPC/SM unlock via 3-phase GPC_OVR race (default: on)");
@@ -52,9 +56,74 @@ struct card {
 };
 
 static LIST_HEAD(cards);
+static DEFINE_MUTEX(gu_ss_mutex);
 static ASYNC_DOMAIN_EXCLUSIVE(unlock_domain);
 static struct gpu_unlock_610_shared shared;
 static bool pci_notifier_registered;
+
+static int apply_card_ss(struct card *card, bool enable)
+{
+	struct pci_dev *pdev = card->device.pdev;
+	const struct gu_family *fam = card->device.recipe->family;
+	u32 readout_off = fam->turing_layout ? GU_TU102_FEAT_READOUT_OFFSET : GU_FEAT_READOUT_1_OFFSET;
+	u32 target_ss0 = enable ? GU_SS0_UNLOCK : card->device.stock_ss0;
+	u32 target_ss1 = enable ? GU_SS1_UNLOCK : card->device.stock_ss1;
+	u32 plm, rb_ss0, rb_ss1, readout;
+	void __iomem *bar;
+
+	if (!card->unlocked || !card->device.stock_ss_valid)
+		return 0;
+	bar = pci_iomap(pdev, 0, 0);
+	if (!bar)
+		return -ENOMEM;
+	plm = readl(bar + fam->feat_plm);
+	if (plm != ~0u) {
+		pci_warn(pdev, "gpu_unlock: ss_unlock toggle skipped (FEAT_PLM=%#x closed)\n", plm);
+		pci_iounmap(pdev, bar);
+		return -EACCES;
+	}
+	writel(target_ss0, bar + fam->feat_ss0);
+	writel(target_ss1, bar + fam->feat_ss1);
+	rb_ss0 = readl(bar + fam->feat_ss0);
+	rb_ss1 = readl(bar + fam->feat_ss1);
+	readout = readl(bar + readout_off);
+	pci_iounmap(pdev, bar);
+
+	if (rb_ss0 != target_ss0 || rb_ss1 != target_ss1) {
+		pci_err(pdev, "gpu_unlock: ss_unlock=%u write mismatch (ss0=%#x/%#x ss1=%#x/%#x)\n",
+			enable, rb_ss0, target_ss0, rb_ss1, target_ss1);
+		return -EIO;
+	}
+	card->device.skip_ss = !enable;
+	pci_info(pdev, "gpu_unlock: ss_unlock=%u applied (ss0=%#x ss1=%#x readout=%#x)\n",
+		 enable, rb_ss0, rb_ss1, readout);
+	return 0;
+}
+
+static int ss_unlock_set(const char *val, const struct kernel_param *kp)
+{
+	struct card *card;
+	int ret, first_err = 0;
+
+	mutex_lock(&gu_ss_mutex);
+	ret = param_set_bool(val, kp);
+	if (!ret) {
+		list_for_each_entry(card, &cards, node) {
+			ret = apply_card_ss(card, ss_unlock);
+			if (ret && !first_err)
+				first_err = ret;
+		}
+	}
+	mutex_unlock(&gu_ss_mutex);
+	return ret ? ret : first_err;
+}
+
+static const struct kernel_param_ops ss_unlock_ops = {
+	.set = ss_unlock_set,
+	.get = param_get_bool,
+};
+module_param_cb(ss_unlock, &ss_unlock_ops, &ss_unlock, 0644);
+MODULE_PARM_DESC(ss_unlock, "Enable FP16/BF16/TF32 speed-selector unlock; writable at runtime when FEAT_PLM is open (default: on)");
 
 static struct gu_ovr_cfg current_ovr_cfg(void)
 {
@@ -260,6 +329,7 @@ static int __init gpu_unlock_init(void)
 		}
 		card->device.pdev = pci_dev_get(pdev);
 		card->device.recipe = recipe;
+		card->device.skip_ss = !ss_unlock;
 		gu_ovr_init(&card->ovr, card->device.pdev, recipe->chip);
 		list_add_tail(&card->node, &cards);
 	}

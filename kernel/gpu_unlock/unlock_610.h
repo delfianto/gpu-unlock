@@ -17,7 +17,7 @@
  * written. Unlocks of different cards may run concurrently with the same
  * shared firmware.
  */
-int gpu_unlock_610_unlock(const struct gu_device *device, const struct gpu_unlock_610_shared *shared,
+int gpu_unlock_610_unlock(struct gu_device *device, const struct gpu_unlock_610_shared *shared,
 			  bool resume);
 
 #endif

@@ -37,9 +37,9 @@ static unsigned int ovr_restore_ms = 1;
 module_param(ovr_restore_ms, uint, 0644);
 MODULE_PARM_DESC(ovr_restore_ms, "Delay in ms after WPR1 lock before Phase 3 GPC_OVR restore for OBJGR (default: 1)");
 
-static unsigned int ovr_timeout_ms = 15000;
+static unsigned int ovr_timeout_ms = 30000;
 module_param(ovr_timeout_ms, uint, 0644);
-MODULE_PARM_DESC(ovr_timeout_ms, "Timeout in ms waiting for GSP-RM WPR sync markers during nvidia bind (default: 15000)");
+MODULE_PARM_DESC(ovr_timeout_ms, "Timeout in ms waiting for GSP-RM WPR sync markers during nvidia bind (default: 30000)");
 
 static unsigned int ovr_gpc_mask = 0xfff;
 module_param(ovr_gpc_mask, uint, 0644);
@@ -155,6 +155,11 @@ static void unlock_one(void *data, async_cookie_t cookie)
 
 	pci_dev_lock(pdev);
 	ret = pdev->driver ? -EBUSY : gpu_unlock_610_unlock(&card->device, &shared, false);
+	if (!ret && sm_unlock && gu_ovr_is_ada(card->device.recipe->chip)) {
+		struct gu_ovr_cfg cfg = current_ovr_cfg();
+
+		gu_ovr_arm_and_start(&card->ovr, &cfg);
+	}
 	pci_dev_unlock(pdev);
 	if (ret)
 		pci_err(pdev, "gpu_unlock: unlock failed (%d)\n", ret);

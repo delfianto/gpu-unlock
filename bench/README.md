@@ -17,7 +17,7 @@ All modifications are **volatile BAR0 register writes only** and reset to factor
 | **OS / Kernel** | CachyOS (`Linux 7.4.0-6-cachyos #1 SMP PREEMPT_DYNAMIC x86_64`, Clang 23.1.7) |
 | **CPU** | AMD Ryzen 9 9950X (16C / 32T) |
 | **Motherboard / BIOS** | MSI MPG X870E CARBON WIFI (`MS-7E49` rev `1.0`), BIOS `1.AAA` (`2026-11-16`) |
-| **Memory** | 62 GiB DDR5 |
+| **Memory** | 64 GB DDR5 |
 | **Target GPU** | Gigabyte GeForce RTX 4080 (`10de:2704`, subsys `1458:40bc`, BDF `0000:01:00.0`) |
 | **Silicon / VBIOS** | `AD103` (`PMC_BOOT_0 = 0x193000a1`, `sm_89`, 16,376 MiB GDDR6X), VBIOS `95.03.0E.40.BB` |
 | **PCIe Link** | PCIe 4.0 x8 (capable x16) |

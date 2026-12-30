@@ -236,7 +236,11 @@ static int gpu_unlock_pci_notify(struct notifier_block *nb, unsigned long action
 			continue;
 		switch (action) {
 		case BUS_NOTIFY_BIND_DRIVER:
-			if (dev->driver && !strcmp(dev->driver->name, "nvidia")) {
+			pci_info(card->device.pdev,
+				 "gpu_unlock: pci-notify BIND_DRIVER driver=%s\n",
+				 dev->driver ? dev->driver->name : "<null>");
+			/* BUS_NOTIFY_BIND_DRIVER fires before dev->driver is set on some kernels. */
+			if (!dev->driver || !strcmp(dev->driver->name, "nvidia")) {
 				struct gu_ovr_cfg cfg = current_ovr_cfg();
 
 				gu_ovr_arm_and_start(&card->ovr, &cfg);
